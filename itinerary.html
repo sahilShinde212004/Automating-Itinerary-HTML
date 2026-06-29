@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Itinerary HTML Generator</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<h2 class="header-title">Itinerary HTML Automator</h2>
+
+<div class="app-wrapper">
+    <div class="panel">
+        <label for="rawInput">PASTE RAW ITINERARY TEXT HERE</label>
+        <textarea id="rawInput" placeholder="Paste your itinerary here..."></textarea>
+        
+        <div class="controls">
+            <div>
+                <label for="formatSelect">SELECT TEMPLATE FORMAT</label>
+                <select id="formatSelect">
+                    <option value="india_srilanka">India & Sri Lanka Format</option>
+                    <option value="rest_of_world">Rest of the World Format</option>
+                    <option value="cruise">Cruise Format</option>
+                </select>
+            </div>
+            <button class="generate-btn" onclick="processItinerary()">Generate HTML</button>
+        </div>
+    </div>
+
+    <div class="panel">
+        <div class="output-header">
+            <label for="htmlOutput" style="margin: 0;">GENERATED HTML CODE</label>
+            <button class="copy-btn" onclick="copyToClipboard()">Copy Code</button>
+        </div>
+        <pre id="htmlOutput">Your generated HTML code will appear here...</pre>
+    </div>
+</div>
+
+<script src="india_srilanka_format.js"></script>
+
+<script>
+// UPGRADED: Isolates the first date in a range so calendar math never breaks
+function parseTravelDate(dateStr) {
+    let firstDateMatch = dateStr.match(/(?:\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}(?:st|nd|rd|th)?|(?:\d{1,2}[\/\.\-]\d{1,2}(?:[\/\.\-]\d{2,4})?|\d{4}[\/\.\-]\d{1,2}[\/\.\-]\d{1,2}))/i);
+    
+    if (!firstDateMatch) return null;
+
+    let clean = firstDateMatch[0].toLowerCase().replace(/(st|nd|rd|th|day|[a-z]{3,9},?)/g, ' ').replace(/[^a-z0-9\/\.\-\s]/g, ' ').trim();
+    
+    let numParts = clean.split(/[\/\.\-\s]+/);
+    if (numParts.length >= 2 && !/[a-z]/i.test(clean)) {
+        let day = parseInt(numParts[0]);
+        let month = parseInt(numParts[1]) - 1; 
+        let year = numParts[2] ? parseInt(numParts[2]) : new Date().getFullYear();
+        if (year < 100) year += 2000;
+        return new Date(year, month, day);
+    }
+    
+    let parsed = new Date(firstDateMatch[0].replace(/(st|nd|rd|th|day|.*,)/gi, '').trim());
+    if (!isNaN(parsed)) return parsed;
+
+    return null; 
+}
+
+function processItinerary() {
+    const rawText = document.getElementById('rawInput').value;
+    const format = document.getElementById('formatSelect').value;
+    
+    if (!rawText.trim()) {
+        alert("Please paste some itinerary text first!");
+        return;
+    }
+
+    const lines = rawText.split('\n');
+    let processedItinerary = [];
+    let currentTourDay = 1;
+    let tripStartDate = null; 
+    let pendingItem = null;
+
+    const dateStartRegex = /^(?:(?:[a-zA-Z]{3,9},?\s*)?(?:\d{1,2}(?:st|nd|rd|th)?(?:\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)?(?:\s*(?:to|-|–|&|and)\s*\d{1,2}(?:st|nd|rd|th)?)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}(?:st|nd|rd|th)?(?:\s*(?:to|-|–|&|and)\s*(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)?[a-z]*\s*\d{1,2}(?:st|nd|rd|th)?)?)(?:,?\s*\d{2,4})?|(?:\d{1,2}[\/\.\-]\d{1,2}(?:[\/\.\-]\d{2,4})?|\d{4}[\/\.\-]\d{1,2}[\/\.\-]\d{1,2})(?:\s*(?:to|-|–|&|and)\s*(?:\d{1,2}[\/\.\-]\d{1,2}(?:[\/\.\-]\d{2,4})?|\d{4}[\/\.\-]\d{1,2}[\/\.\-]\d{1,2}))?|day\s*\d+(?:\s*(?:to|-|–|&|and)\s*(?:day\s*)?\d+)?)\s*[:\-–\.]?\s*/i;
+
+    for (let line of lines) {
+        let cleanLine = line.trim();
+        
+        if (!cleanLine) continue;
+        if (cleanLine.includes('-----')) break; 
+
+        if (dateStartRegex.test(cleanLine)) {
+            if (pendingItem) {
+                processedItinerary.push({
+                    ...pendingItem,
+                    description: pendingItem.description.join('\n<br>\n')
+                });
+            }
+
+            let matchedStr = cleanLine.match(dateStartRegex)[0];
+            let titlePart = cleanLine.replace(dateStartRegex, '').replace(/^[,:\-–\.\s]+/, '').trim();
+            if (titlePart === "") titlePart = "Day Activity";
+
+            let extractedDate = parseTravelDate(matchedStr);
+            if (extractedDate) {
+                if (!tripStartDate) {
+                    tripStartDate = extractedDate; // Lock in Day 1
+                    currentTourDay = 1;
+                } else {
+                    let diffTime = extractedDate - tripStartDate;
+                    let diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
+                    if (diffDays > 0) {
+                        currentTourDay = diffDays + 1;
+                    }
+                }
+            }
+
+            let span = 1;
+            
+            if (/(?:to|-|–|&|and)/i.test(matchedStr)) {
+                let parts = matchedStr.split(/(?:to|-|–|&|and)/i);
+                if (parts.length >= 2) {
+                    let num1Match = parts[0].match(/\d+/);
+                    let num2Match = parts[1].match(/\d+/);
+                    if (num1Match && num2Match) {
+                        let val1 = parseInt(num1Match[0]);
+                        let val2 = parseInt(num2Match[0]);
+                        span = val2 - val1 + 1;
+                        if (span <= 0) span = (31 - val1) + val2 + 1; 
+                        if (span > 15 || span < 1) span = 1; 
+                    }
+                }
+            }
+
+            pendingItem = {
+                startDay: currentTourDay,
+                endDay: currentTourDay + span - 1,
+                isRange: span > 1,
+                header: titlePart,
+                description: []
+            };
+
+            currentTourDay = pendingItem.endDay + 1;
+
+        } else {
+            if (pendingItem) {
+                pendingItem.description.push(cleanLine);
+            }
+        }
+    }
+
+    if (pendingItem) {
+        processedItinerary.push({
+            ...pendingItem,
+            description: pendingItem.description.join('\n<br>\n')
+        });
+    }
+
+    let finalHTML = '';
+    if (format === 'india_srilanka') {
+        if (typeof generateIndiaSriLankaHTML === "function") {
+            finalHTML = generateIndiaSriLankaHTML(processedItinerary);
+        } else {
+            finalHTML = "Error: Cannot find the function inside india_srilanka_format.js. Make sure it is in the same folder.";
+        }
+    } else {
+        finalHTML = "Format file for this selection has not been created yet.";
+    }
+
+    document.getElementById('htmlOutput').textContent = finalHTML;
+}
+
+function copyToClipboard() {
+    const outputText = document.getElementById('htmlOutput').textContent;
+    if (outputText && !outputText.includes("Your generated HTML code will appear here")) {
+        navigator.clipboard.writeText(outputText);
+        const copyBtn = document.querySelector('.copy-btn');
+        const originalText = copyBtn.innerText;
+        copyBtn.innerText = "Copied!";
+        copyBtn.style.backgroundColor = "#059669";
+        setTimeout(() => {
+            copyBtn.innerText = originalText;
+            copyBtn.style.backgroundColor = "";
+        }, 2000);
+    }
+}
+</script>
+
+</body>
+</html>
